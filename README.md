@@ -4,8 +4,8 @@ Publishing for VFX/animation pipelines: copy a file out of a DCC to the path the
 convention decides, and record it. No uploads, no asset browser to hunt through
 — a published version is a file at a predictable path.
 
-> **Current Version:** 2.3.0
-> **Status:** Development preview — Python 3.11 + PySide6, 128 tests
+> **Current Version:** 2.4.0
+> **Status:** Development preview — Python 3.11 + PySide6, 133 tests
 
 ---
 
@@ -87,7 +87,7 @@ publisher/
   core/services/        publish_service.py
   dcc/                  houdini/ · maya/ · nuke/   (launcher + pre-publish hook)
   ui/                   main_window · widgets/ · viewmodels
-tests/                  128 tests
+tests/                  133 tests
 plan/                 working notes (local only, not tracked)
 ```
 
