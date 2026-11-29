@@ -127,11 +127,12 @@ class TestPublishTreeShape:
         )
         result = _publish(src, _context(project_root, publish_root, 'fx', 'houdini'))
         # The legacy <shot>/houdini folder is readable, but the publish is keyed
-        # by department: fx/script/v001 — and the publish version (v001) is what
-        # gets embedded in the filename, not the source's v007.
+        # by department: fx/script/. Since 2026-11-28 the version follows the
+        # file (v007 in the name → v007 in the tree), so the window title and
+        # the publish can never disagree.
         assert result.publish_path == str(
             publish_root / 'Demo' / 'seq01' / 'shot001' / 'fx'
-            / 'script' / 'v001' / 'shot001_v001.hip'
+            / 'script' / 'v007' / 'shot001_v007.hip'
         )
 
 

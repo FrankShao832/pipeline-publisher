@@ -172,8 +172,9 @@ class MayaPublisher:
         window.setAttribute(Qt.WA_DeleteOnClose, True)
         window.setWindowTitle("Pipeline Publisher - Maya")
 
-        # Wire up Maya pre-publish hook
+        # Wire up Maya pre-publish hook (save) and the explicit version-up offer
         window.publish_widget.pre_publish_hook = cls._maya_pre_publish
+        window.publish_widget.version_up_hook = cls._maya_version_up
 
         window.show()
 
@@ -191,7 +192,7 @@ class MayaPublisher:
 
         return window
 
-    # ── Pre-Publish Hook (Save → Version Up → Publish) ──────
+    # ── Pre-Publish Hook (Save → Publish) + explicit Version Up ──
 
     @staticmethod
     def _version_up_path(scene_path: str) -> str:
@@ -225,41 +226,26 @@ class MayaPublisher:
 
     @classmethod
     def _maya_pre_publish(cls) -> Optional[str]:
-        """Maya pre-publish hook: save scene → version up → return new path.
+        """Maya pre-publish hook: save the scene, publish *it*.
 
-        Called before each publish to ensure:
-            1. Current (possibly unsaved) scene is saved
-            2. Scene is version-up'ed (v001 → v002)
-            3. Maya switches to the new version file
-            4. The new version path is returned as the publish source
+        No version-up here: the number in the title bar is the number that gets
+        published, and moving on to a new version is the artist's call.
 
         Returns:
-            Path to the version-up'ed scene file, or None on failure
+            Path of the saved scene (= the publish source), or None on failure.
         """
         try:
             import maya.cmds as cmds
 
-            # Step 1: Get current scene path
             current_path = cmds.file(query=True, sceneName=True)
             if not current_path:
                 raise RuntimeError(
                     "Current scene has no file path (unsaved)"
                 )
 
-            # Step 2: Save current scene
             cmds.file(save=True, force=True)
             print(f"[Pipeline Publisher] Saved: {current_path}")
-
-            # Step 3: Version up filename
-            new_path = cls._version_up_path(current_path)
-            print(f"[Pipeline Publisher] Version up: {new_path}")
-
-            # Step 4: Save as new version (switches Maya to new path)
-            cmds.file(rename=new_path)
-            cmds.file(save=True, force=True)
-            print(f"[Pipeline Publisher] Now on: {new_path}")
-
-            return new_path
+            return current_path
 
         except ImportError:
             print(
@@ -270,6 +256,41 @@ class MayaPublisher:
         except Exception as e:
             print(f"[Pipeline Publisher] Pre-publish hook failed: {e}")
             raise
+
+    @classmethod
+    def _maya_version_up(cls) -> Optional[str]:
+        """Save the scene as the next *free* version and switch to it.
+
+        Only runs on an explicit request. The target is probed first so an
+        occupied name can never be overwritten silently.
+        """
+        try:
+            import maya.cmds as cmds
+
+            current_path = cmds.file(query=True, sceneName=True)
+            if not current_path:
+                raise RuntimeError("Current scene has no file path (unsaved)")
+
+            cmds.file(save=True, force=True)
+
+            new_path = cls._version_up_path(current_path)
+            guard = 0
+            while Path(new_path).exists():
+                new_path = cls._version_up_path(new_path)
+                guard += 1
+                if guard > 999:
+                    raise RuntimeError(
+                        f"Cannot find a free version next to {current_path}"
+                    )
+
+            cmds.file(rename=new_path)
+            cmds.file(save=True, force=True)
+            print(f"[Pipeline Publisher] Version up, now on: {new_path}")
+            return new_path
+
+        except Exception as e:  # noqa: BLE001 — a failed bump must not publish
+            print(f"[Pipeline Publisher] Version up failed: {e}")
+            return None
 
     @classmethod
     def close(cls) -> None:

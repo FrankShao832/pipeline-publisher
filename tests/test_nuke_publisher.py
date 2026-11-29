@@ -119,21 +119,21 @@ def script(tmp_path):
 
 
 class TestNukePrePublish:
-    def test_saves_the_session_then_saves_as_the_next_version(
-        self, nuke_module, script
-    ):
+    def test_saves_the_session_and_publishes_it(self, nuke_module, script):
+        """No silent version-up: the file on disk is what gets published.
+
+        2026-11-28: the hook used to save-as v002 and return that, while the
+        publish version came from the store — the title bar and the publish
+        name then differed on every single publish.
+        """
         fake = nuke_module(FakeNuke(str(script)))
 
         result = NukePublisher._nuke_pre_publish()
 
-        assert result == str(script.parent / "re_test_001_v002.nk")
-        assert [call[0] for call in fake.calls] == ["save", "saveAs"]
-        # overwrite=0 → Nuke refuses rather than silently replacing a file
-        assert fake.calls[1] == ("saveAs", result, 0)
+        assert result == str(script)
+        assert [call[0] for call in fake.calls] == ["save"]
 
-    def test_the_new_version_is_the_file_that_gets_published(
-        self, nuke_module, script
-    ):
+    def test_the_published_file_is_the_saved_session(self, nuke_module, script):
         """The returned path must exist: it is what ``copy_file`` reads next."""
         nuke_module(FakeNuke(str(script)))
 
@@ -142,24 +142,35 @@ class TestNukePrePublish:
         assert result is not None
         assert open(result, encoding="utf-8").read().startswith("Root {")
 
-    def test_an_existing_next_version_is_skipped(self, nuke_module, script):
+    def test_version_up_offer_saves_the_next_version(self, nuke_module, script):
+        """The explicit offer (only on "version already published") bumps once."""
+        fake = nuke_module(FakeNuke(str(script)))
+
+        result = NukePublisher._nuke_version_up()
+
+        assert result == str(script.parent / "re_test_001_v002.nk")
+        assert [call[0] for call in fake.calls] == ["save", "saveAs"]
+        # overwrite=0 → Nuke refuses rather than silently replacing a file
+        assert fake.calls[1] == ("saveAs", result, 0)
+
+    def test_version_up_offer_skips_occupied_names(self, nuke_module, script):
         """v002 already on disk → v003. Never overwrite, never prompt."""
         (script.parent / "re_test_001_v002.nk").write_text("x", encoding="utf-8")
         (script.parent / "re_test_001_v003.nk").write_text("x", encoding="utf-8")
         nuke_module(FakeNuke(str(script)))
 
-        result = NukePublisher._nuke_pre_publish()
+        result = NukePublisher._nuke_version_up()
 
         assert result == str(script.parent / "re_test_001_v004.nk")
 
-    def test_no_version_in_the_name_starts_at_v001_of_that_stem(
+    def test_version_up_offer_of_an_unversioned_name_starts_at_v001(
         self, nuke_module, script
     ):
         unversioned = script.parent / "wip.nk"
         unversioned.write_text("Root {\n}\n", encoding="utf-8")
         nuke_module(FakeNuke(str(unversioned)))
 
-        result = NukePublisher._nuke_pre_publish()
+        result = NukePublisher._nuke_version_up()
 
         assert result == str(script.parent / "wip_v001.nk")
 
@@ -175,12 +186,12 @@ class TestNukePrePublish:
         with pytest.raises(RuntimeError, match="no file path"):
             NukePublisher._nuke_pre_publish()
 
-    def test_a_failed_save_as_does_not_return_a_path(self, nuke_module, script):
+    def test_a_failed_version_up_does_not_return_a_path(self, nuke_module, script):
         """A path that was not written must never reach the copier."""
         nuke_module(FakeNuke(str(script), save_as_error=OSError("disk full")))
 
         with pytest.raises(OSError, match="disk full"):
-            NukePublisher._nuke_pre_publish()
+            NukePublisher._nuke_version_up()
 
     def test_without_nuke_it_declines_rather_than_writes(
         self, monkeypatch, script
@@ -200,8 +211,8 @@ class TestPrePublishGuard:
         fake = nuke_module(FakeNuke(str(script)))
         hook = NukePublisher._pre_publish_guarded(fake_window(str(script)))
 
-        assert hook() == str(script.parent / "re_test_001_v002.nk")
-        assert [call[0] for call in fake.calls] == ["save", "saveAs"]
+        assert hook() == str(script)
+        assert [call[0] for call in fake.calls] == ["save"]
 
     def test_no_source_chosen_means_the_session_is_the_source(
         self, nuke_module, script
@@ -209,7 +220,7 @@ class TestPrePublishGuard:
         fake = nuke_module(FakeNuke(str(script)))
 
         assert NukePublisher._pre_publish_guarded(fake_window())() is not None
-        assert [call[0] for call in fake.calls] == ["save", "saveAs"]
+        assert [call[0] for call in fake.calls] == ["save"]
 
     def test_an_external_source_is_published_untouched(self, nuke_module, script):
         """Publishing a cache or a colleague's script must not version-up ours."""

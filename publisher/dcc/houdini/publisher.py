@@ -210,7 +210,23 @@ class HoudiniPublisher:
                 print(f"[Pipeline Publisher] Pre-publish guard failed: {exc}")
             return cls._houdini_pre_publish()
 
+        def _version_up_guarded():
+            """Explicit version-up offer — never for an external publish source."""
+            try:
+                import hou
+                src = window.publish_widget.get_source_path()
+                if src and os.path.abspath(src) != os.path.abspath(hou.hipFile.path()):
+                    print(
+                        "[Pipeline Publisher] External source — cannot version up "
+                        "the scene."
+                    )
+                    return None
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Pipeline Publisher] Version-up guard failed: {exc}")
+            return cls._houdini_version_up()
+
         window.publish_widget.pre_publish_hook = _pre_publish_guarded
+        window.publish_widget.version_up_hook = _version_up_guarded
 
         window.show()
 
@@ -228,7 +244,7 @@ class HoudiniPublisher:
 
         return window
 
-    # ── Pre-Publish Hook (Save → Version Up → Publish) ──
+    # ── Pre-Publish Hook (Save → Publish) + explicit Version Up ──
 
     @staticmethod
     def _version_up_path(hip_path: str) -> str:
@@ -262,37 +278,26 @@ class HoudiniPublisher:
 
     @classmethod
     def _houdini_pre_publish(cls) -> Optional[str]:
-        """Houdini pre-publish hook: save scene → version up → return new path.
+        """Houdini pre-publish hook: save the scene, publish *it*.
 
-        Called before each publish to ensure:
-            1. Current (possibly unsaved) scene is saved
-            2. Scene is version-up'ed (v001 → v002)
-            3. Houdini switches to the new version file
-            4. The new version path is returned as the publish source
+        Publishing does not version the scene up any more. The number in the
+        title bar is the number that gets published; moving to a new version is
+        the artist's call (``Y Pipeline ▸ Y Save & Up``, or the version-up offer
+        in the publisher when the version is already taken).
 
         Returns:
-            Path to the version-up'ed scene file, or None on failure
+            Path of the saved scene (= the publish source), or None on failure.
         """
         try:
             import hou
 
-            # Step 1: Save current scene (even if unsaved changes)
             current_path = hou.hipFile.path()
             if not current_path:
                 raise RuntimeError("Current scene has no file path (unsaved)")
 
             hou.hipFile.save()
             print(f"[Pipeline Publisher] Saved: {current_path}")
-
-            # Step 2: Version up filename
-            new_path = cls._version_up_path(current_path)
-            print(f"[Pipeline Publisher] Version up: {new_path}")
-
-            # Step 3: Save as new version (switches Houdini to new path)
-            hou.hipFile.save(file_name=new_path)
-            print(f"[Pipeline Publisher] Now on: {new_path}")
-
-            return new_path
+            return current_path
 
         except ImportError:
             print("[Pipeline Publisher] Cannot import 'hou' — not in Houdini?")
@@ -300,6 +305,42 @@ class HoudiniPublisher:
         except Exception as e:
             print(f"[Pipeline Publisher] Pre-publish hook failed: {e}")
             raise
+
+    @classmethod
+    def _houdini_version_up(cls) -> Optional[str]:
+        """Save the scene as the next *free* version and switch to it.
+
+        Runs only on an explicit request ("version up and publish"). The target
+        is probed before use: ``hou.hipFile.save(file_name=…)`` overwrites
+        without a prompt — measured 2026-11-28, 39850 → 126381 bytes, no error —
+        so picking an occupied name would silently destroy someone's scene.
+        """
+        try:
+            import hou
+
+            current_path = hou.hipFile.path()
+            if not current_path:
+                raise RuntimeError("Current scene has no file path (unsaved)")
+
+            hou.hipFile.save()
+
+            new_path = cls._version_up_path(current_path)
+            guard = 0
+            while Path(new_path).exists():
+                new_path = cls._version_up_path(new_path)
+                guard += 1
+                if guard > 999:
+                    raise RuntimeError(
+                        f"Cannot find a free version next to {current_path}"
+                    )
+
+            hou.hipFile.save(file_name=new_path)
+            print(f"[Pipeline Publisher] Version up, now on: {new_path}")
+            return new_path
+
+        except Exception as e:  # noqa: BLE001 — a failed bump must not publish
+            print(f"[Pipeline Publisher] Version up failed: {e}")
+            return None
 
     @classmethod
     def close(cls) -> None:

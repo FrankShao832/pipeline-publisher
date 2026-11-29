@@ -156,31 +156,51 @@ class PublishService:
                 dcc=dcc_slot,
             )
 
-            version = self.path_builder.next_version(version_parent)
-
-            # Step 4a: Save & version-up (standalone dev mode)
+            # Step 4a: Save & version-up — standalone dev mode only.
             #
-            # Instead of deriving the publish version from the publish dir scan,
-            # we version-up the SOURCE file itself (e.g. shot001_v010.ma -> shot001_v011.ma)
-            # and use THAT version as the publish version.
-            #
-            # This matches the big-studio Save & Publish workflow:
-            #   1. Save current work
-            #   2. Version up work file (v010 -> v011)
-            #   3. Publish the version-upp'ed file as v011
-            #   4. Artist continues on v011
+            # Standalone has no DCC to save its own file, so the service copies
+            # it to the next version before publishing. Inside a DCC the hook
+            # has already saved the work file and the artist owns the number.
             if request.save_before_publish:
                 new_name = self.path_builder.version_up_filename(source.name)
                 versioned_source = source.parent / new_name
                 self.file_manager.copy_file(source, versioned_source, overwrite=True)
                 self.logger.info(f"Saved as new version: {versioned_source}")
                 source = versioned_source
-                # Re-derive version from the version-upp'ed filename
-                extracted = self.path_builder.extract_version(str(source))
-                if extracted:
-                    version = extracted
 
-            # Step 4b: Build target path with publish-versioned filename
+            # Step 4b: Derive the publish version.
+            #
+            # A source that carries a version *names* the publish: script files
+            # are versioned by the artist (v004 → v005), and that is the only
+            # way "the number in the title bar is the number that was published"
+            # can be true. Files with no number of their own (caches:
+            # re_test_001_fx.usd) are numbered by the store, because a cache
+            # version is an artifact version, not a file version.
+            #
+            # 2026-11-28, measured: the DCC hooks version-upp'ed the work file
+            # *and* the version came from next_version() here, so the window
+            # said v006 while the publish was v005 — every single time.
+            source_version = self.path_builder.extract_version(str(source))
+            if source_version:
+                version = source_version
+                if (version_parent / version).is_dir():
+                    # Publishes are immutable: writing the same version of the
+                    # same stream twice would replace a record that shots may
+                    # already reference. The UI offers a version-up instead.
+                    label = getattr(publish_type, "value", publish_type)
+                    return PublishResult(
+                        success=False,
+                        message=(
+                            f"{label} {version} is already published — "
+                            f"version up the file to publish again"
+                        ),
+                        version=version,
+                        error="VERSION_EXISTS",
+                    )
+            else:
+                version = self.path_builder.next_version(version_parent)
+
+            # Step 4c: Build target path with publish-versioned filename
             pub_filename = self.path_builder.publish_filename(source.name, version)
             target = self.path_builder.build_publish_path(
                 publish_root=publish_root,

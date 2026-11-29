@@ -48,7 +48,8 @@ class PublishWidget(QWidget):
     def __init__(self, parent: Optional[QWidget] = None,
                  publish_service: Optional[PublishService] = None,
                  save_before_publish: bool = False,
-                 pre_publish_hook=None):
+                 pre_publish_hook=None,
+                 version_up_hook=None):
         """Initialize publish widget.
 
         Args:
@@ -58,14 +59,22 @@ class PublishWidget(QWidget):
             save_before_publish: If True, version-up the source file before publishing
                                 (standalone/Save & Publish mode).
             pre_publish_hook: Optional callable() -> Optional[str]. Called before
-                             publish to do DCC-specific prep (e.g. save Houdini scene
-                             and version up). If it returns a string, the source path
+                             publish to do DCC-specific prep (e.g. save the open
+                             Houdini scene). If it returns a string, the source path
                              is updated to that value and used for the publish.
+                             It must NOT version up: since 2026-11-28 the published
+                             version is the one written on the file, so a silent
+                             bump made the title bar disagree with the publish.
+            version_up_hook: Optional callable() -> Optional[str]. Only called when
+                             the user answers "yes" to the "version already
+                             published" offer. Saves the scene as the next free
+                             version and returns that path.
         """
         super().__init__(parent)
         self.publish_service = publish_service
         self.save_before_publish = save_before_publish
         self.pre_publish_hook = pre_publish_hook
+        self.version_up_hook = version_up_hook
         self._current_version: Optional[str] = None
         self._last_result: Optional[PublishResult] = None
 
@@ -584,6 +593,33 @@ class PublishWidget(QWidget):
                 save_before_publish=self.save_before_publish,
             )
             result = self.publish_service.execute_publish(request)
+
+            # Publishes are immutable: the same version of the same stream is
+            # never written twice. Offer the only way forward — a new version —
+            # as an explicit choice. Before 2026-11-28 the bump was silent and
+            # happened on every publish, so the title bar always named a version
+            # one ahead of the one that was actually published.
+            if (not result.success
+                    and getattr(result, "error", None) == "VERSION_EXISTS"
+                    and self.version_up_hook is not None):
+                answer = QMessageBox.question(
+                    self,
+                    "Version already published",
+                    f"{result.message}\n\nVersion up the scene and publish the "
+                    "new version?",
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.Yes,
+                )
+                if answer == QMessageBox.Yes:
+                    new_source = self.version_up_hook()
+                    if new_source:
+                        self.set_source_path(new_source)
+                        self.publish_btn.setEnabled(True)
+                        self.publish_btn.setText("▶ Publish")
+                        self.publish_readiness_changed.emit(True)
+                        self._on_publish_clicked()
+                        return
+
             self._handle_result(result)
         else:
             # Signal mode - emit for parent to handle

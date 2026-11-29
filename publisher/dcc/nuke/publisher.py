@@ -18,9 +18,12 @@ pre-publish hook since v1 (save → version-up → save as); Nuke had none, beca
 the generic standalone shell.
 
 This module gives Nuke the same hook, with the same contract as the other two:
-save the session, version the script up, save that new file, and publish it. An
-external file picked with Browse never triggers the save — the guard only fires
-when the publish source *is* the session script.
+save the session, then publish *that* file. Publishing no longer versions the
+script up (2026-11-28): the number in the title bar is the number that gets
+published, and moving to a new version is the artist's call — offered explicitly
+as ``version_up_hook`` when the version is already taken. An external file picked
+with Browse never triggers the save — the guard only fires when the publish
+source *is* the session script.
 
 Measured on Nuke 17.0v4 (headless), because each of these decides how the hook
 is written:
@@ -92,7 +95,26 @@ class NukePublisher:
             standalone_mode=False, show=False, title_suffix="Nuke"
         )
 
+        def _version_up_guarded():
+            """Explicit version-up offer — never for an external publish source."""
+            try:
+                current = cls._current_script()
+            except RuntimeError as exc:
+                raise RuntimeError(
+                    f"{exc} — save the script once (File > Save As), then publish"
+                ) from exc
+
+            source = window.publish_widget.get_source_path()
+            if source and os.path.abspath(source) != os.path.abspath(current):
+                print(
+                    "[Pipeline Publisher] External source — cannot version up "
+                    f"the script ({source})"
+                )
+                return None
+            return cls._nuke_version_up(current)
+
         window.publish_widget.pre_publish_hook = cls._pre_publish_guarded(window)
+        window.publish_widget.version_up_hook = _version_up_guarded
 
         # Publish what is open, not merely what is newest on disk. The auto
         # detection in MainWindow scans the department folder and picks a file;
@@ -126,7 +148,7 @@ class NukePublisher:
         window.publish_widget.set_source_path(current)
         print(f"[Pipeline Publisher] Source: {current}")
 
-    # ── Pre-Publish Hook (Save → Version Up → Publish) ──
+    # ── Pre-Publish Hook (Save → Publish) + explicit Version Up ──
 
     @classmethod
     def _pre_publish_guarded(cls, window: Any):
@@ -161,14 +183,18 @@ class NukePublisher:
 
     @classmethod
     def _nuke_pre_publish(cls, current: Optional[str] = None) -> Optional[str]:
-        """Save the session, version the script up, and return the new path.
+        """Save the session and return the path the publisher should copy.
+
+        No version-up here: the number in Nuke's title bar is the number that
+        gets published, and moving on to a new version is the artist's call
+        (``_nuke_version_up``, offered by the UI when the version is taken).
 
         Args:
             current: Session script path. Read from ``nuke.scriptName()`` when
                 omitted.
 
         Returns:
-            Path of the version-up'ed script, which the publisher then copies.
+            Path of the open script, now flushed to disk.
 
         Raises:
             RuntimeError: ``nuke`` is missing, the session was never saved, or
@@ -184,15 +210,33 @@ class NukePublisher:
         current = current or cls._current_script()
         parent = Path(current).parent
 
-        # Flush unsaved edits (a no-op when Nuke does not consider the script
-        # dirty — the save-as below is what guarantees the nodes reach disk).
+        # Flush unsaved edits. ``scriptSave()`` writes whenever the script is
+        # dirty; when it is not, disk already matches the session — publishing
+        # the open file is then correct either way.
         nuke.scriptSave()
         print(f"[Pipeline Publisher] Saved: {current}")
 
-        target = cls._next_free_version(parent, Path(current).name)
+        return current
+
+    @classmethod
+    def _nuke_version_up(cls, current: Optional[str] = None) -> Optional[str]:
+        """Save the script as the next *free* version and switch to it.
+
+        Only runs on an explicit request. ``scriptSaveAs`` refuses to overwrite,
+        so the free name is chosen first (same helper the old auto-bump used).
+        """
+        try:
+            import nuke
+        except ImportError:
+            print("[Pipeline Publisher] Cannot import 'nuke' — cannot version up.")
+            return None
+
+        current = current or cls._current_script()
+        nuke.scriptSave()
+
+        target = cls._next_free_version(Path(current).parent, Path(current).name)
         nuke.scriptSaveAs(target, 0)
         print(f"[Pipeline Publisher] Version up, now on: {target}")
-
         return target
 
     @staticmethod
