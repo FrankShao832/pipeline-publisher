@@ -350,3 +350,7 @@ condaenv.*.requirements.txt
 
 # Working notes stay local, not in the public repo
 plan/
+
+# One-off GUI harnesses (manual demos, not part of the suite)
+# 一次性手工 GUI 验证脚本，不属于测试套件
+/tools/demo/
